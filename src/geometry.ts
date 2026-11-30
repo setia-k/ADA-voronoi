@@ -58,5 +58,25 @@ function clipSegment(segment: Segment, margin = 0): Segment | null {
   };
 }
 
+const geo = {
+  // < 0: p above the line a→b on screen, > 0: below, 0: on it
+  cross(a: Point, b: Point, p: Point): number {
+    return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+  },
+
+  byXThenY(a: Point, b: Point): number {
+    return a.x - b.x || a.y - b.y;
+  },
+
+  // squared distance
+  toDistance(p: Point, q: Point): number {
+    return (p.x - q.x) ** 2 + (p.y - q.y) ** 2;
+  },
+
+  midpoint(a: Point, b: Point): Point {
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  },
+};
+
 export type { Point, Segment };
-export { CANVAS_WIDTH, CANVAS_HEIGHT, EPS, samePoint, countDistinct, clipSegment };
+export { CANVAS_WIDTH, CANVAS_HEIGHT, EPS, samePoint, countDistinct, clipSegment, geo };

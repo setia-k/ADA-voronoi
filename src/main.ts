@@ -1,7 +1,15 @@
 import { type Point, type Segment, CANVAS_WIDTH, CANVAS_HEIGHT, samePoint } from "./geometry.ts";
 import { type InputFile, parseInputFile, formatOutputFile, parseOutputFile, saveTextFile } from "./fileio.ts";
 import { type Line, render } from "./renderer.ts";
-import { type Step, distinct, solveVoronoi } from "./voronoi.ts";
+import { type Step, solveVoronoi } from "./voronoi.ts";
+
+function distinct(points: readonly Point[]): Point[] {
+  const uniquePoints: Point[] = [];
+  for (const p of points) {
+    if (!uniquePoints.some((q) => p.x === q.x && p.y === q.y)) uniquePoints.push(p);
+  }
+  return uniquePoints;
+}
 
 function byId<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
