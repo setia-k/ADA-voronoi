@@ -5,6 +5,11 @@ import type { Line } from "./renderer.ts";
 type Step = { lines: Line[] };
 type Edge = Segment & { pair: { p: Point; q: Point } };
 type Result = { edges: Edge[]; log: Step[] };
+type Group = { sites: Point[], hull: Point[] }
+
+// smoll helpers
+const wrap = (i: number, length: number) => (i + length) % length;
+// 
 
 function findBisector(p: Point, q: Point): Edge {
   const INFINITE = 10000000; // far outside the canvas
@@ -20,6 +25,7 @@ function findBisector(p: Point, q: Point): Edge {
   };
 }
 
+// old v1
 function findBridge(left: Point[], right: Point[], upper: boolean): [Point, Point] {
   const all = [...left, ...right];
   let best: [Point, Point] | null = null;
@@ -33,6 +39,45 @@ function findBridge(left: Point[], right: Point[], upper: boolean): [Point, Poin
   }
   if (best) return best;
   throw new Error("no bridge found");
+}
+
+// v2, left and right now from hulls
+function findBetterBridge(left: Point[], right: Point[], upper: boolean): [Point, Point] {
+
+  // rightmost left and leftmost right
+  let l = left.reduce((best, p, i) => (geo.byXThenY(p, left[best]) > 0 ? i : best), 0)
+  let r = right.reduce((best, p, i) => (geo.byXThenY(p, right[best]) < 0 ? i : best), 0)
+
+  const lstep = upper ? -1 : 1;
+  const rstep = -lstep
+  const nextL = (): number => wrap(l + lstep, left.length);
+  const nextR = (): number => wrap(r + rstep, right.length);
+
+  const sign = upper ? 1 : -1;
+  const stickoutPoint = (p: Point): boolean => sign * geo.cross(left[l], right[r], p) < 0;
+
+  let moved = true;
+  while (moved) {
+    moved = false;
+    while (stickoutPoint(left[nextL()])) { l = nextL(); moved = true; }
+    while (stickoutPoint(right[nextR()])) { r = nextR(); moved = true; }
+  }
+
+  return [left[l], right[r]]
+}
+
+// clockwise scan
+function mergeHull(left: Point[], right: Point[], upper: [Point, Point], lower: [Point, Point]): Point[] {
+  const hull: Point[] = [];
+  for (let i = right.indexOf(upper[1]); ; i = wrap(i + 1, right.length)) {
+    hull.push(right[i]);
+    if (right[i] === lower[1]) break;
+  }
+  for (let i = left.indexOf(lower[0]); ; i = wrap(i + 1, left.length)) {
+    hull.push(left[i]);
+    if (left[i] === upper[0]) break;
+  }
+  return hull;
 }
 
 const walk = {
@@ -64,10 +109,10 @@ function solveVoronoi(points: readonly Point[]): Result {
   const edges: Edge[] = [];
   const log: Step[] = [];
 
-  // each site starts as its own group, neighbours merge in pairs each round
-  let groups: Point[][] = [...points].sort(geo.byXThenY).map((p) => [p]);
+  // start for each group then merge the neighbors in pairs
+  let groups: Group[] = [...points].sort(geo.byXThenY).map((p) => ({ sites: [p], hull: [p] }));
   while (groups.length > 1) {
-    const next: Point[][] = [];
+    const next: Group[] = [];
     for (let i = 0; i < groups.length; i += 2) {
       next.push(i + 1 < groups.length ? mergeVoronoi(groups[i], groups[i + 1]) : groups[i]);
     }
@@ -79,7 +124,10 @@ function solveVoronoi(points: readonly Point[]): Result {
 
   return { edges, log };
 
-  function mergeVoronoi(left: Point[], right: Point[]): Point[] {
+  function mergeVoronoi(leftGroup: Group, rightGroup: Group): Group {
+    const left = leftGroup.sites;
+    const right = rightGroup.sites;
+
     // left diagram red, right diagram blue, other groups gray, new chain purple
     function picture(list: Edge[], chain: Edge[], extra: Line[] = []): Step {
       return {
@@ -98,12 +146,12 @@ function solveVoronoi(points: readonly Point[]): Result {
     if (left.length === 1 && right.length === 1) {
       edges.push(findBisector(left[0], right[0]));
       log.push(picture(edges, []));
-      return [...left, ...right];
+      return { sites: [...left, ...right], hull: [left[0], right[0]] };
     }
 
     // bridges
-    const upper = findBridge(left, right, true);
-    const lower = findBridge(left, right, false);
+    const upper = findBetterBridge(leftGroup.hull, rightGroup.hull, true);
+    const lower = findBetterBridge(leftGroup.hull, rightGroup.hull, false);
     const bridges: Line[] = [
       { a: upper[0], b: upper[1], color: "green" },
       { a: lower[0], b: lower[1], color: "green" },
@@ -170,7 +218,9 @@ function solveVoronoi(points: readonly Point[]): Result {
     log.push(picture(untrimmed, chain, bridges));
     log.push(picture(edges, chain));
     edges.push(...chain);
-    return [...left, ...right];
+    const collinear = upper[0] === lower[0] && upper[1] === lower[1];
+    const hull = collinear ? [left[0], right[right.length - 1]] : mergeHull(leftGroup.hull, rightGroup.hull, upper, lower);
+    return { sites: [...left, ...right], hull };
   }
 }
 

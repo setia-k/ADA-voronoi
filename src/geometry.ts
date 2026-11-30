@@ -59,7 +59,7 @@ function clipSegment(segment: Segment, margin = 0): Segment | null {
 }
 
 const geo = {
-  // < 0: p above the line a→b on screen, > 0: below, 0: on it
+  // where is p above or below a-b? < 0 = above, > 0 below, on it
   cross(a: Point, b: Point, p: Point): number {
     return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
   },
