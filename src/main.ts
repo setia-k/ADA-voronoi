@@ -1,6 +1,6 @@
 import { type Point, type Segment, CANVAS_WIDTH, CANVAS_HEIGHT, samePoint } from "./geometry.ts";
 import { type InputFile, parseInputFile, formatOutputFile, parseOutputFile, saveTextFile } from "./fileio.ts";
-import { type Line, render } from "./renderer.ts";
+import { type Dot, type Line, render } from "./renderer.ts";
 import { type Step, solveVoronoi } from "./voronoi.ts";
 
 function distinct(points: readonly Point[]): Point[] {
@@ -67,10 +67,11 @@ function draw(): void {
   const fromOutputFile = state.source === "outputFile";
   const last = state.log.length;
   let lines: readonly Line[] = [];
+  let dots: readonly Dot[] = [];
   if (fromOutputFile) lines = state.edges.map((e) => ({ ...e, color: "#000" }));
-  else if (state.step > 0) lines = state.log[state.step - 1].lines;
+  else if (state.step > 0) ({ lines, dots = [] } = state.log[state.step - 1]);
 
-  render(ctx, { sites: state.points, lines });
+  render(ctx, { sites: state.points, lines, dots });
   ui.stepInfo.value = `Step ${state.step} / ${last}`;
   for (const button of [ui.next, ui.stepBy, ui.run]) {
     button.disabled = fromOutputFile || state.step === last;

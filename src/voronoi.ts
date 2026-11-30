@@ -1,11 +1,14 @@
-// Voronoi diagram by divide and conquer (bottom-up loop).
-import { geo, type Point } from "./geometry.ts";
-import type { Line } from "./renderer.ts";
+import { CANVAS_HEIGHT, geo, type Point } from "./geometry.ts";
+import type { Dot, Line } from "./renderer.ts";
 
-type Step = { lines: Line[] };
+type Step = { lines: Line[]; dots?: Dot[] };
 type Edge = { a: Point, b: Point, pair: { p: Point; q: Point } };
 type Result = { edges: Edge[]; log: Step[] };
 type Group = { sites: Point[], hull: Point[] }
+type Cut = { x: number; depth: number };
+
+// cut line color by depth, none of these are used elsewhere in the pictures
+const CUT_COLORS = ["saddlebrown", "deeppink", "olive", "goldenrod", "indigo"];
 
 // smoll helpers
 const wrap = (i: number, length: number) => (i + length) % length;
@@ -119,15 +122,33 @@ function solveVoronoi(points: readonly Point[]): Result {
     }
   };
 
-  // start for each group then merge the neighbors in pairs
-  let groups: Group[] = [...points].sort(geo.byXThenY).map((p) => ({ sites: [p], hull: [p] }));
-  while (groups.length > 1) {
-    const next: Group[] = [];
-    for (let i = 0; i < groups.length; i += 2) {
-      next.push(i + 1 < groups.length ? mergeVoronoi(groups[i], groups[i + 1]) : groups[i]);
-    }
-    groups = next;
+  // cuts waiting for their merge, the last one is being processed (thick)
+  const cuts: Cut[] = [];
+  const cutLines = (): Line[] =>
+    cuts.map((c, k) => ({
+      a: { x: c.x, y: 0 },
+      b: { x: c.x, y: CANVAS_HEIGHT },
+      color: CUT_COLORS[c.depth % CUT_COLORS.length],
+      width: k === cuts.length - 1 ? 4 : 2,
+    }));
+
+  // divide, solve, merge
+  function solve(sites: Point[], depth: number): Group {
+    if (sites.length === 1) return { sites, hull: [sites[0]] };
+
+    const mid = Math.ceil(sites.length / 2);
+    const left = sites.slice(0, mid);
+    const right = sites.slice(mid);
+    cuts.push({ x: (left[mid - 1].x + right[0].x) / 2, depth });
+    log.push({
+      lines: [...edges.map((e) => ({ a: e.a, b: e.b, color: "lightgray" })), ...cutLines()],
+      dots: [...left.map((p) => ({ p, color: "red" })), ...right.map((p) => ({ p, color: "blue" }))],
+    });
+
+    return mergeVoronoi(solve(left, depth + 1), solve(right, depth + 1));
   }
+
+  if (points.length > 0) solve([...points].sort(geo.byXThenY), 0);
 
   // final diagram in black
   if (log.length > 0) log.push({ lines: edges.map((e) => ({ a: e.a, b: e.b, color: "black" })) });
@@ -149,15 +170,19 @@ function solveVoronoi(points: readonly Point[]): Result {
           })),
           ...chain.map((e) => ({ a: e.a, b: e.b, color: "purple" })),
           ...extra,
+          ...cutLines(),
         ],
+        dots: [...left.map((p) => ({ p, color: "red" })), ...right.map((p) => ({ p, color: "blue" }))],
       };
     }
     const hullLines = (hull: Point[], color: string): Line[] =>
       hull.map((p, k) => ({ a: p, b: hull[wrap(k + 1, hull.length)], color }));
 
     if (left.length === 1 && right.length === 1) {
-      addEdge(findBisector(left[0], right[0]));
-      log.push(picture(edges, []));
+      const bisector = findBisector(left[0], right[0]);
+      cuts.pop();
+      log.push(picture(edges, [bisector]));
+      addEdge(bisector);
       return { sites: [...left, ...right], hull: [left[0], right[0]] };
     }
 
@@ -248,6 +273,7 @@ function solveVoronoi(points: readonly Point[]): Result {
       : mergeHull(leftGroup.hull, rightGroup.hull, upper, lower);
 
     log.push(picture(untrimmed, chain, bridges));
+    cuts.pop();
     log.push(picture(edges, chain, hullLines(hull, "green")));
     
     for (const e of chain) addEdge(e);
