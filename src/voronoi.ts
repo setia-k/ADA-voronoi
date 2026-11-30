@@ -142,6 +142,8 @@ function solveVoronoi(points: readonly Point[]): Result {
         ],
       };
     }
+    const hullLines = (hull: Point[], color: string): Line[] =>
+      hull.map((p, k) => ({ a: p, b: hull[wrap(k + 1, hull.length)], color }));
 
     if (left.length === 1 && right.length === 1) {
       edges.push(findBisector(left[0], right[0]));
@@ -157,7 +159,13 @@ function solveVoronoi(points: readonly Point[]): Result {
       { a: lower[0], b: lower[1], color: "green" },
     ];
     const untrimmed = [...edges];
-    log.push(picture(untrimmed, [], bridges));
+    log.push(
+      picture(
+        untrimmed,
+        [],
+        [...bridges, ...hullLines(leftGroup.hull, "orange"),
+        ...hullLines(rightGroup.hull, "cyan")]
+      ));
 
     // walk down from the upper bridge to the lower one
     const chain: Edge[] = [];
@@ -215,11 +223,15 @@ function solveVoronoi(points: readonly Point[]): Result {
       if ((left.includes(e.pair.p) || right.includes(e.pair.p)) && isWrongSide(e)) edges.splice(i, 1);
     }
 
-    log.push(picture(untrimmed, chain, bridges));
-    log.push(picture(edges, chain));
-    edges.push(...chain);
     const collinear = upper[0] === lower[0] && upper[1] === lower[1];
-    const hull = collinear ? [left[0], right[right.length - 1]] : mergeHull(leftGroup.hull, rightGroup.hull, upper, lower);
+    const hull = collinear ?
+      [left[0], right[right.length - 1]]
+      : mergeHull(leftGroup.hull, rightGroup.hull, upper, lower);
+
+    log.push(picture(untrimmed, chain, bridges));
+    log.push(picture(edges, chain, hullLines(hull, "green")));
+    edges.push(...chain);
+
     return { sites: [...left, ...right], hull };
   }
 }
