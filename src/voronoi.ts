@@ -1,9 +1,9 @@
 // Voronoi diagram by divide and conquer (bottom-up loop).
-import { geo, type Point, type Segment } from "./geometry.ts";
+import { geo, type Point } from "./geometry.ts";
 import type { Line } from "./renderer.ts";
 
 type Step = { lines: Line[] };
-type Edge = Segment & { pair: { p: Point; q: Point } };
+type Edge = { a: Point, b: Point, pair: { p: Point; q: Point } };
 type Result = { edges: Edge[]; log: Step[] };
 type Group = { sites: Point[], hull: Point[] }
 
@@ -107,7 +107,17 @@ const walk = {
 
 function solveVoronoi(points: readonly Point[]): Result {
   const edges: Edge[] = [];
+  const edgesOf = new Map<Point, Edge[]>();
   const log: Step[] = [];
+
+  const addEdge = (e: Edge): void => {
+    edges.push(e);
+    for (const s of [e.pair.p, e.pair.q]) {
+      const list = edgesOf.get(s);
+      if (list) list.push(e);
+      else edgesOf.set(s, [e]);
+    }
+  };
 
   // start for each group then merge the neighbors in pairs
   let groups: Group[] = [...points].sort(geo.byXThenY).map((p) => ({ sites: [p], hull: [p] }));
@@ -146,7 +156,7 @@ function solveVoronoi(points: readonly Point[]): Result {
       hull.map((p, k) => ({ a: p, b: hull[wrap(k + 1, hull.length)], color }));
 
     if (left.length === 1 && right.length === 1) {
-      edges.push(findBisector(left[0], right[0]));
+      addEdge(findBisector(left[0], right[0]));
       log.push(picture(edges, []));
       return { sites: [...left, ...right], hull: [left[0], right[0]] };
     }
@@ -158,7 +168,7 @@ function solveVoronoi(points: readonly Point[]): Result {
       { a: upper[0], b: upper[1], color: "green" },
       { a: lower[0], b: lower[1], color: "green" },
     ];
-    const untrimmed = [...edges];
+    const untrimmed = edges.map(e => ({ ...e }))
     log.push(
       picture(
         untrimmed,
@@ -182,8 +192,7 @@ function solveVoronoi(points: readonly Point[]): Result {
 
       // first hit (a left and a right edge can be hit at the same point)
       let hits: { point: Point; t: number; edge: Edge }[] = [];
-      for (const e of edges) {
-        if (!walk.touches(e, l) && !walk.touches(e, r)) continue;
+      for (const e of [...(edgesOf.get(l) ?? []), ...(edgesOf.get(r) ?? [])]) {
         const c = walk.crossing(start, bis.b, e.a, e.b);
         if (!c || c.t <= 1e-9) continue;
         if (hits.length === 0 || c.t < hits[0].t - 1e-12) hits = [{ ...c, edge: e }];
@@ -202,8 +211,9 @@ function solveVoronoi(points: readonly Point[]): Result {
       for (const { edge: e } of hits) {
         const own = walk.touches(e, l) ? l : r;
         const opp = own === l ? r : l;
-        const cut = geo.toDistance(e.a, opp) < geo.toDistance(e.a, own) ? { ...e, a: hit.point } : { ...e, b: hit.point };
-        edges[edges.indexOf(e)] = cut;
+
+        if (geo.toDistance(e.a, opp) < geo.toDistance(e.a, own)) e.a = hit.point;
+        else e.b = hit.point;
 
         if (walk.touches(e, l)) nextL = walk.other(e, l);
         else nextR = walk.other(e, r);
@@ -220,7 +230,16 @@ function solveVoronoi(points: readonly Point[]): Result {
     };
     for (let i = edges.length - 1; i >= 0; i--) {
       const e = edges[i];
-      if ((left.includes(e.pair.p) || right.includes(e.pair.p)) && isWrongSide(e)) edges.splice(i, 1);
+      if ((
+        left.includes(e.pair.p)
+        || right.includes(e.pair.p))
+        && isWrongSide(e)) {
+        edges.splice(i, 1);
+        for (const s of [e.pair.p, e.pair.q]) {
+          const list = edgesOf.get(s)!;
+          list.splice(list.indexOf(e), 1);
+        }
+      }
     }
 
     const collinear = upper[0] === lower[0] && upper[1] === lower[1];
@@ -230,7 +249,8 @@ function solveVoronoi(points: readonly Point[]): Result {
 
     log.push(picture(untrimmed, chain, bridges));
     log.push(picture(edges, chain, hullLines(hull, "green")));
-    edges.push(...chain);
+    
+    for (const e of chain) addEdge(e);
 
     return { sites: [...left, ...right], hull };
   }
