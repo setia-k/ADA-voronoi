@@ -1,21 +1,15 @@
-import { CANVAS_HEIGHT, geo, type Point } from "./geometry.ts";
-import type { Dot, Line } from "./renderer.ts";
+import { type Edge, type Point, geo } from "./geometry.ts";
+import { type Cut, type Line, type Step, picture } from "./renderer.ts";
 
-type Step = { lines: Line[]; dots?: Dot[] };
-type Edge = { a: Point, b: Point, pair: { p: Point; q: Point } };
 type Result = { edges: Edge[]; log: Step[] };
 type Group = { sites: Point[], hull: Point[] }
-type Cut = { x: number; depth: number };
-
-// cut line color by depth, none of these are used elsewhere in the pictures
-const CUT_COLORS = ["saddlebrown", "deeppink", "olive", "goldenrod", "indigo"];
 
 // smoll helpers
 const wrap = (i: number, length: number) => (i + length) % length;
 // 
 
 function findBisector(p: Point, q: Point): Edge {
-  const INFINITE = 10000000; // far outside the canvas
+  const INFINITE = 1e9; // magic number far from canvas
   const mid = geo.midpoint(p, q);
   const dx = q.x - p.x;
   const dy = q.y - p.y;
@@ -84,7 +78,7 @@ function mergeHull(left: Point[], right: Point[], upper: [Point, Point], lower: 
 }
 
 const walk = {
-  // point where segment p1 p2 crosses p3 p04, t = how far along p1 p2
+  // point where segment p1 p2 crosses p3 p4, t = how far along p1 p2
   crossing(p1: Point, p2: Point, p3: Point, p4: Point): { point: Point; t: number } | null {
     const d1 = { x: p2.x - p1.x, y: p2.y - p1.y };
     const d2 = { x: p4.x - p3.x, y: p4.y - p3.y };
@@ -93,7 +87,9 @@ const walk = {
     const w = { x: p3.x - p1.x, y: p3.y - p1.y };
     const t = (w.x * d2.y - w.y * d2.x) / denom;
     const u = (w.x * d1.y - w.y * d1.x) / denom;
-    if (t < 0 || t > 1 || u < 0 || u > 1) return null;
+    
+    const tolerance = 1e-6 / Math.hypot(d2.x, d2.y);
+    if (t < 0 || t > 1 || u < -tolerance || u > 1 + tolerance) return null;
     return { point: { x: p1.x + t * d1.x, y: p1.y + t * d1.y }, t };
   },
 
@@ -122,15 +118,8 @@ function solveVoronoi(points: readonly Point[]): Result {
     }
   };
 
-  // cuts waiting for their merge, the last one is being processed (thick)
+  // divide lines waiting for their merge (only drawn, the split itself is by index)
   const cuts: Cut[] = [];
-  const cutLines = (): Line[] =>
-    cuts.map((c, k) => ({
-      a: { x: c.x, y: 0 },
-      b: { x: c.x, y: CANVAS_HEIGHT },
-      color: CUT_COLORS[c.depth % CUT_COLORS.length],
-      width: k === cuts.length - 1 ? 4 : 2,
-    }));
 
   // divide, solve, merge
   function solve(sites: Point[], depth: number): Group {
@@ -140,48 +129,29 @@ function solveVoronoi(points: readonly Point[]): Result {
     const left = sites.slice(0, mid);
     const right = sites.slice(mid);
     cuts.push({ x: (left[mid - 1].x + right[0].x) / 2, depth });
-    log.push({
-      lines: [...edges.map((e) => ({ a: e.a, b: e.b, color: "lightgray" })), ...cutLines()],
-      dots: [...left.map((p) => ({ p, color: "red" })), ...right.map((p) => ({ p, color: "blue" }))],
-    });
+    log.push(picture.divide(edges, cuts, left, right));
 
     return mergeVoronoi(solve(left, depth + 1), solve(right, depth + 1));
   }
 
   if (points.length > 0) solve([...points].sort(geo.byXThenY), 0);
 
-  // final diagram in black
-  if (log.length > 0) log.push({ lines: edges.map((e) => ({ a: e.a, b: e.b, color: "black" })) });
+  if (log.length > 0) log.push(picture.final(edges));
 
-  return { edges, log };
+  // filter edges too close too each other (like reall really close ~0.0001px)
+  return { edges: edges.filter((e) => geo.toDistance(e.a, e.b) > 1e-6), log };
 
   function mergeVoronoi(leftGroup: Group, rightGroup: Group): Group {
     const left = leftGroup.sites;
     const right = rightGroup.sites;
 
-    // left diagram red, right diagram blue, other groups gray, new chain purple
-    function picture(list: Edge[], chain: Edge[], extra: Line[] = []): Step {
-      return {
-        lines: [
-          ...list.map((e) => ({
-            a: e.a,
-            b: e.b,
-            color: left.includes(e.pair.p) ? "red" : right.includes(e.pair.p) ? "blue" : "lightgray",
-          })),
-          ...chain.map((e) => ({ a: e.a, b: e.b, color: "purple" })),
-          ...extra,
-          ...cutLines(),
-        ],
-        dots: [...left.map((p) => ({ p, color: "red" })), ...right.map((p) => ({ p, color: "blue" }))],
-      };
-    }
-    const hullLines = (hull: Point[], color: string): Line[] =>
-      hull.map((p, k) => ({ a: p, b: hull[wrap(k + 1, hull.length)], color }));
+    const mergePicture = (list: Edge[], chain: Edge[], extra: Line[] = []): Step =>
+      picture.merge(list, chain, left, right, cuts, extra);
 
     if (left.length === 1 && right.length === 1) {
       const bisector = findBisector(left[0], right[0]);
       cuts.pop();
-      log.push(picture(edges, [bisector]));
+      log.push(mergePicture(edges, [bisector]));
       addEdge(bisector);
       return { sites: [...left, ...right], hull: [left[0], right[0]] };
     }
@@ -189,23 +159,47 @@ function solveVoronoi(points: readonly Point[]): Result {
     // bridges
     const upper = findBetterBridge(leftGroup.hull, rightGroup.hull, true);
     const lower = findBetterBridge(leftGroup.hull, rightGroup.hull, false);
-    const bridges: Line[] = [
-      { a: upper[0], b: upper[1], color: "green" },
-      { a: lower[0], b: lower[1], color: "green" },
-    ];
+    const bridges = picture.bridges(upper, lower);
     const untrimmed = edges.map(e => ({ ...e }))
-    log.push(
-      picture(
-        untrimmed,
-        [],
-        [...bridges, ...hullLines(leftGroup.hull, "orange"),
-        ...hullLines(rightGroup.hull, "cyan")]
-      ));
+    log.push(mergePicture(untrimmed, [], [...bridges, ...picture.hulls(leftGroup.hull, rightGroup.hull)]));
 
     // walk down from the upper bridge to the lower one
     const chain: Edge[] = [];
     let [l, r] = upper;
     let start = findBisector(l, r).a;
+
+    // case one vertex much problem
+    const sitesTouching = (start: Point, vertex: Point): Point[] => {
+      const isAtVertex = (p: Point): boolean => geo.toDistance(p, vertex) < 1e-6;
+      const found = [start];
+      for (let i = 0; i < found.length; i++) {
+        for (const e of edgesOf.get(found[i]) ?? []) {
+          const neighbour = walk.other(e, found[i]);
+          const touches = isAtVertex(e.a) || isAtVertex(e.b);
+          if (touches && !found.includes(neighbour)) found.push(neighbour);
+        }
+      }
+      return found;
+    };
+
+    // pick pair from top to bottm
+    const pickNextPair = (vertex: Point): [Point, Point] => {
+      const leftSites = sitesTouching(l, vertex);
+      const rightSites = sitesTouching(r, vertex);
+      const allSites = [...leftSites, ...rightSites];
+      for (const newL of leftSites) {
+        for (const newR of rightSites) {
+          if (newL === l && newR === r) continue;
+          const { a, b } = findBisector(newL, newR);
+          const length = Math.hypot(b.x - a.x, b.y - a.y);
+          const howFarAhead = (s: Point): number =>
+            ((b.x - a.x) * (s.x - vertex.x) + (b.y - a.y) * (s.y - vertex.y)) / length;
+          const nobodyCloser = allSites.every((s) => howFarAhead(s) <= howFarAhead(newL) + 1e-6);
+          if (nobodyCloser) return [newL, newR];
+        }
+      }
+      return [l, r];
+    };
 
     for (let guard = 0; guard < 1000; guard++) {
       const bis = findBisector(l, r);
@@ -217,11 +211,14 @@ function solveVoronoi(points: readonly Point[]): Result {
 
       // first hit (a left and a right edge can be hit at the same point)
       let hits: { point: Point; t: number; edge: Edge }[] = [];
+      const tie = 1e-6 / Math.hypot(bis.b.x - start.x, bis.b.y - start.y); // 1e-6 px along the walk
       for (const e of [...(edgesOf.get(l) ?? []), ...(edgesOf.get(r) ?? [])]) {
+        // edges ending at start were just cut there, not a new hit
+        if (geo.toDistance(e.a, start) < 1e-12 || geo.toDistance(e.b, start) < 1e-12) continue;
         const c = walk.crossing(start, bis.b, e.a, e.b);
-        if (!c || c.t <= 1e-9) continue;
-        if (hits.length === 0 || c.t < hits[0].t - 1e-12) hits = [{ ...c, edge: e }];
-        else if (c.t <= hits[0].t + 1e-12) hits.push({ ...c, edge: e });
+        if (!c) continue;
+        if (hits.length === 0 || c.t < hits[0].t - tie) hits = [{ ...c, edge: e }];
+        else if (c.t <= hits[0].t + tie) hits.push({ ...c, edge: e });
       }
       if (hits.length === 0) {
         console.warn("walk found no hit", l, r);
@@ -231,19 +228,16 @@ function solveVoronoi(points: readonly Point[]): Result {
 
       chain.push({ a: start, b: hit.point, pair: { p: l, q: r } });
 
-      // cut each hit edge at the hit point, then step to the site behind it
-      let [nextL, nextR] = [l, r];
+      // cut each hit edge at the hit point: the end lying more on the other site's side goes
       for (const { edge: e } of hits) {
         const own = walk.touches(e, l) ? l : r;
         const opp = own === l ? r : l;
-
-        if (geo.toDistance(e.a, opp) < geo.toDistance(e.a, own)) e.a = hit.point;
+        const sideA = geo.toDistance(e.a, opp) - geo.toDistance(e.a, own);
+        const sideB = geo.toDistance(e.b, opp) - geo.toDistance(e.b, own);
+        if (sideA < sideB) e.a = hit.point;
         else e.b = hit.point;
-
-        if (walk.touches(e, l)) nextL = walk.other(e, l);
-        else nextR = walk.other(e, r);
       }
-      [l, r] = [nextL, nextR];
+      [l, r] = pickNextPair(hit.point);
       start = hit.point;
     }
 
@@ -272,9 +266,9 @@ function solveVoronoi(points: readonly Point[]): Result {
       [left[0], right[right.length - 1]]
       : mergeHull(leftGroup.hull, rightGroup.hull, upper, lower);
 
-    log.push(picture(untrimmed, chain, bridges));
+    log.push(mergePicture(untrimmed, chain, bridges));
     cuts.pop();
-    log.push(picture(edges, chain, hullLines(hull, "green")));
+    log.push(mergePicture(edges, chain, picture.mergedHull(hull)));
     
     for (const e of chain) addEdge(e);
 
@@ -282,5 +276,5 @@ function solveVoronoi(points: readonly Point[]): Result {
   }
 }
 
-export type { Step, Result };
+export type { Result };
 export { solveVoronoi };

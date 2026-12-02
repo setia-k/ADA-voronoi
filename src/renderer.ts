@@ -1,4 +1,4 @@
-import { type Point, clipSegment } from "./geometry.ts";
+import { type Edge, type Point, type Segment, CANVAS_HEIGHT, clipSegment } from "./geometry.ts";
 
 type Line = {
   readonly a: Point;
@@ -55,5 +55,89 @@ function render(ctx: CanvasRenderingContext2D, scene: Scene): void {
   }
 }
 
-export type { Line, Dot, Scene };
-export { render };
+// ---- Step pictures: what the stepper shows at each step ----
+
+// one picture of the stepper (the sites are added by main)
+type Step = { lines: Line[]; dots?: Dot[] };
+
+// a divide line waiting for its merge
+type Cut = { x: number; depth: number };
+
+const COLORS = {
+  left: "red", // left half of the merge: sites and diagram
+  right: "blue", // right half
+  idle: "lightgray", // edges outside the current merge
+  chain: "purple", // the dividing chain (hyperplane)
+  bridge: "green",
+  leftHull: "orange",
+  rightHull: "cyan",
+  mergedHull: "green",
+  final: "black",
+};
+// cut line color by depth, none of these are used elsewhere in the pictures
+const CUT_COLORS = ["saddlebrown", "deeppink", "olive", "goldenrod", "indigo"];
+const CUT_WIDTH = { active: 4, waiting: 2 };
+
+const picture = {
+  // the last cut is the one being processed (thick)
+  cuts(cuts: Cut[]): Line[] {
+    return cuts.map((c, k) => ({
+      a: { x: c.x, y: 0 },
+      b: { x: c.x, y: CANVAS_HEIGHT },
+      color: CUT_COLORS[c.depth % CUT_COLORS.length],
+      width: k === cuts.length - 1 ? CUT_WIDTH.active : CUT_WIDTH.waiting,
+    }));
+  },
+
+  dots(left: Point[], right: Point[]): Dot[] {
+    return [...left.map((p) => ({ p, color: COLORS.left })), ...right.map((p) => ({ p, color: COLORS.right }))];
+  },
+
+  divide(edges: Segment[], cuts: Cut[], left: Point[], right: Point[]): Step {
+    return {
+      lines: [...edges.map((e) => ({ a: e.a, b: e.b, color: COLORS.idle })), ...picture.cuts(cuts)],
+      dots: picture.dots(left, right),
+    };
+  },
+
+  // left diagram red, right diagram blue, other groups gray, new chain purple
+  merge(edges: Edge[], chain: Segment[], left: Point[], right: Point[], cuts: Cut[], extra: Line[] = []): Step {
+    const colorOf = (e: Edge): string =>
+      left.includes(e.pair.p) ? COLORS.left : right.includes(e.pair.p) ? COLORS.right : COLORS.idle;
+    return {
+      lines: [
+        ...edges.map((e) => ({ a: e.a, b: e.b, color: colorOf(e) })),
+        ...chain.map((e) => ({ a: e.a, b: e.b, color: COLORS.chain })),
+        ...extra,
+        ...picture.cuts(cuts),
+      ],
+      dots: picture.dots(left, right),
+    };
+  },
+
+  bridges(upper: [Point, Point], lower: [Point, Point]): Line[] {
+    return [
+      { a: upper[0], b: upper[1], color: COLORS.bridge },
+      { a: lower[0], b: lower[1], color: COLORS.bridge },
+    ];
+  },
+
+  hull(hull: Point[], color: string): Line[] {
+    return hull.map((p, k) => ({ a: p, b: hull[(k + 1) % hull.length], color }));
+  },
+
+  hulls(leftHull: Point[], rightHull: Point[]): Line[] {
+    return [...picture.hull(leftHull, COLORS.leftHull), ...picture.hull(rightHull, COLORS.rightHull)];
+  },
+
+  mergedHull(hull: Point[]): Line[] {
+    return picture.hull(hull, COLORS.mergedHull);
+  },
+
+  final(edges: Segment[]): Step {
+    return { lines: edges.map((e) => ({ a: e.a, b: e.b, color: COLORS.final })) };
+  },
+};
+
+export type { Line, Dot, Scene, Step, Cut };
+export { render, picture };

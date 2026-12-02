@@ -36,6 +36,9 @@ function parseInputFile(text: string): InputFile {
   return { cases, endedWithZero: false };
 }
 
+// force rounding for float coord
+const roundCoord = (v: number): number => Math.round(v + 1e-4);
+
 function compareLexical(a: readonly number[], b: readonly number[]): number {
   for (let k = 0; k < a.length; k++) {
     if (a[k] !== b[k]) return a[k] - b[k];
@@ -61,8 +64,8 @@ function formatOutputFile(points: readonly Point[], edges: readonly Segment[]): 
       .map((e) => clipSegment(e))
       .filter((e) => e !== null)
       .map((e) => {
-        const a = [Math.round(e.a.x), Math.round(e.a.y)];
-        const b = [Math.round(e.b.x), Math.round(e.b.y)];
+        const a = [roundCoord(e.a.x), roundCoord(e.a.y)];
+        const b = [roundCoord(e.b.x), roundCoord(e.b.y)];
         return compareLexical(a, b) <= 0 ? [...a, ...b] : [...b, ...a];
       })
       .filter(([x1, y1, x2, y2]) => x1 !== x2 || y1 !== y2),

@@ -1,7 +1,7 @@
 import { type Point, type Segment, CANVAS_WIDTH, CANVAS_HEIGHT, samePoint } from "./geometry.ts";
 import { type InputFile, parseInputFile, formatOutputFile, parseOutputFile, saveTextFile } from "./fileio.ts";
-import { type Dot, type Line, render } from "./renderer.ts";
-import { type Step, solveVoronoi } from "./voronoi.ts";
+import { type Dot, type Line, type Step, render } from "./renderer.ts";
+import { solveVoronoi } from "./voronoi.ts";
 
 function distinct(points: readonly Point[]): Point[] {
   const uniquePoints: Point[] = [];

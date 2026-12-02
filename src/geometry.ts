@@ -11,6 +11,9 @@ type Segment = {
   readonly b: Point;
 };
 
+// a Voronoi edge: the segment between sites p and q (a and b move when the edge is cut)
+type Edge = { a: Point; b: Point; pair: { p: Point; q: Point } };
+
 /** Also the clipping box for rays in the output file. */
 const CANVAS_WIDTH = 600;
 const CANVAS_HEIGHT = 600;
@@ -78,5 +81,5 @@ const geo = {
   },
 };
 
-export type { Point, Segment };
+export type { Point, Segment, Edge };
 export { CANVAS_WIDTH, CANVAS_HEIGHT, EPS, samePoint, countDistinct, clipSegment, geo };
